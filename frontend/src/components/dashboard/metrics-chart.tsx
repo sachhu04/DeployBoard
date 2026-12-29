@@ -16,7 +16,13 @@ import { motion } from "framer-motion";
 export function MetricsOverview() {
   const { data, isLoading, error } = useClusterMetrics();
 
-  if (error) return null;
+  if (error) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        CPU and memory data is unavailable. Live charts require a working Metrics Server.
+      </p>
+    );
+  }
 
   if (isLoading || !data) {
     return (

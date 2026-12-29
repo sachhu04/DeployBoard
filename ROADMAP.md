@@ -8,6 +8,10 @@ If the audience must include the general public, the strongest related direction
 
 Validate the direction with one maintainer and a few users. Ask where the last outage was announced, what people still needed to know, and whether the organization would pilot a shared status link. Test the prototype by asking visitors to identify the affected service and available workaround on their first visit. Measure time to publish an update and how often users need to ask for clarification.
 
+### Developer workflow to extend
+
+Give a developer a single view for figuring out why a release stalled. Show the active and previous revisions, the first warning event, the failing container's previous logs, and the result of the rollback after Kubernetes confirms the workload is available. Test whether someone can find the cause and recover a sample workload using that view. A private pilot against a real namespace would then test access, reliability, and adoption with an actual team.
+
 ## Engineering priorities
 
 1. **Keep public demo operation explicit.** Use forced mock mode for public hosting and maintain test and build checks on source changes. Document how to verify live behavior against a disposable local cluster.

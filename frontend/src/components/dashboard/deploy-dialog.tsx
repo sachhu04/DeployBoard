@@ -1,13 +1,15 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useQuery } from "@tanstack/react-query";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { request } from "@/lib/api";
-import { RocketIcon, RefreshCwIcon, CheckCircleIcon, XCircleIcon, InfoIcon } from "lucide-react";
+import { api, request } from "@/lib/api";
 
 export function DeployDialog() {
+  const { data: health, isError: healthError } = useQuery({ queryKey: ["health"], queryFn: api.health });
+  const isDemo = health?.mode === "mock";
   const [open, setOpen] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
   const [appName, setAppName] = useState("");
@@ -51,33 +53,34 @@ export function DeployDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button className="bg-yellow text-yellow-foreground hover:bg-yellow/90" />}>
-        <RocketIcon className="mr-2 h-4 w-4" />
-        Deploy New App
+      <DialogTrigger render={<Button variant="outline" />}>
+        {isDemo ? "Simulate deploy" : "Deploy from GitHub"}
       </DialogTrigger>
       <DialogContent className="sm:max-w-[500px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            Deploy from GitHub
-            <a href="/docs" target="_blank" rel="noopener noreferrer" className="text-muted-foreground hover:text-yellow transition-colors" title="Read about Demo Mode limitations">
-              <InfoIcon className="h-4 w-4" />
-            </a>
-          </DialogTitle>
+          <DialogTitle>{isDemo ? "Simulate a deployment" : "Deploy from GitHub"}</DialogTitle>
+          <DialogDescription>
+            {healthError
+              ? "The API is unavailable."
+              : isDemo
+                ? "The demo generates sample build output and workloads."
+                : "Use a trusted repository with a Dockerfile for your local cluster."}
+          </DialogDescription>
         </DialogHeader>
 
         {status === "idle" ? (
           <div className="grid gap-4 py-4">
             <div className="grid gap-2">
-              <label htmlFor="appName" className="text-sm font-medium">Application Name</label>
+              <label htmlFor="appName" className="text-sm font-medium">Application name</label>
               <Input
                 id="appName"
-                placeholder="e.g. my-awesome-app"
+                placeholder="my-app"
                 value={appName}
                 onChange={(e) => setAppName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
               />
             </div>
             <div className="grid gap-2">
-              <label htmlFor="repoUrl" className="text-sm font-medium">GitHub Repository URL</label>
+              <label htmlFor="repoUrl" className="text-sm font-medium">GitHub repository URL</label>
               <Input
                 id="repoUrl"
                 placeholder="https://github.com/user/repo"
@@ -85,36 +88,19 @@ export function DeployDialog() {
                 onChange={(e) => setRepoUrl(e.target.value)}
               />
             </div>
-            <Button onClick={handleDeploy} disabled={!appName || !repoUrl}>
-              Trigger CI/CD Pipeline
+            <Button onClick={handleDeploy} disabled={!health || healthError || !appName || !repoUrl}>
+              {isDemo ? "Start simulation" : "Start deployment"}
             </Button>
           </div>
         ) : (
           <div className="grid gap-4 py-4">
-            <div className="flex items-center space-x-4">
-              {status === "completed" ? (
-                <CheckCircleIcon className="h-6 w-6 text-green-500" />
-              ) : status === "failed" ? (
-                <XCircleIcon className="h-6 w-6 text-red-500" />
-              ) : (
-                <RefreshCwIcon className="h-6 w-6 animate-spin text-yellow" />
-              )}
-              <div className="flex-1 space-y-1">
-                <p className="text-sm font-medium leading-none capitalize">
-                  {status}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {status === "completed" 
-                    ? "Deployment successful! Check the dashboard." 
-                    : status === "failed"
-                    ? "Deployment failed. Check logs."
-                    : "Building and deploying your app..."}
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-black text-green-400 p-4 rounded-md font-mono text-xs h-48 overflow-y-auto mt-4">
-              {logs.length === 0 ? "Initializing pipeline..." : logs.map((l, i) => (
+            <p role="status" className="text-sm font-medium capitalize">
+              {status === "completed"
+                ? isDemo ? "Simulation complete" : "Resources submitted. Check the rollout in Deployments."
+                : status}
+            </p>
+            <div className="h-48 overflow-auto rounded-md border bg-background p-3 font-mono text-xs">
+              {logs.length === 0 ? "Waiting for output…" : logs.map((l, i) => (
                 <div key={i}>{l}</div>
               ))}
             </div>
