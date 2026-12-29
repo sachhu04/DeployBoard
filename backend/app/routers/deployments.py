@@ -7,6 +7,7 @@ from typing import Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException, Query
+from kubernetes.client import V1Deployment
 
 from app.k8s.client import get_kube_client
 from app.k8s import mock_data
@@ -16,6 +17,29 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/deployments", tags=["deployments"])
+
+
+def _rollout_status(deployment: V1Deployment, desired: int) -> str:
+    if deployment.metadata.deletion_timestamp:
+        return "Terminating"
+
+    status = deployment.status
+    if not status or (status.observed_generation or 0) < (deployment.metadata.generation or 0):
+        return "Progressing"
+
+    if any(
+        condition.type == "Progressing" and condition.reason == "ProgressDeadlineExceeded"
+        for condition in status.conditions or []
+    ):
+        return "Failed"
+
+    if desired == 0 and not status.replicas:
+        return "Scaled Down"
+
+    if desired == status.updated_replicas == status.replicas == status.available_replicas:
+        return "Available"
+
+    return "Progressing"
 
 
 @router.get("", response_model=list[DeploymentResponse])
@@ -48,7 +72,7 @@ def list_deployments(namespace: Optional[str] = Query(None)):
                 namespace=d.metadata.namespace,
                 ready_replicas=ready,
                 desired_replicas=desired,
-                status="Available" if ready == desired and desired > 0 else "Progressing" if desired > 0 else "Terminating",
+                status=_rollout_status(d, desired),
                 image=image,
                 age=str(age_delta),
                 created_at=age_delta.isoformat() if age_delta else "",
