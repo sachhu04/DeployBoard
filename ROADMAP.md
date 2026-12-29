@@ -1,46 +1,16 @@
-# DeployBoard Roadmap
+# DeployBoard roadmap
 
-## Current Version: v1.0.0 (The Simulation Engine)
-**Status:** Stable / Released
+## Product direction
 
-DeployBoard is currently built with two distinct deployment modes to maximize both portfolio utility and developer experience:
+The current app reduces command-line friction for people learning or operating Kubernetes. The browser demo illustrates that workflow with simulated data. Headlamp already offers a Kubernetes resource browser, logs, terminal access, and editing. Killercoda offers browser-based practice on a real Kubernetes cluster. That overlap makes a larger dashboard or hosted build system hard to justify as the next investment. [Headlamp](https://github.com/kubernetes-sigs/headlamp) · [Killercoda Kubernetes playground](https://killercoda.com/playgrounds/scenario/kubernetes)
 
-### 1. Local Development Mode (Real Kubernetes)
-When cloned and run locally on a developer's machine using the provided `Makefile`, DeployBoard connects seamlessly to a real `kind` Kubernetes cluster. In this mode, the backend utilizes the user's native Docker daemon and Kubeconfig to execute authentic CI/CD pipelines and manipulate live cluster resources.
+If the audience must include the general public, the strongest related direction is outage communication for a specific group whose services people depend on. Start with one campus club or community organization that runs a public service and can describe a real incident. When the registration portal breaks, a visitor should be able to see what is affected, when the last update was posted, and what they can do in the meantime. A maintainer should be able to publish that update quickly. Existing tools already cover generic status pages and monitoring, so the case for building this depends on a group with a concrete workflow or access gap. [Better Stack status pages](https://betterstack.com/status-page)
 
-### 2. Web Demo Mode (The Mock Engine)
-Because free-tier serverless hosting platforms (like Render) do not provide root access to an underlying Docker daemon or allow persistent Kubernetes cluster hosting, the public-facing version of DeployBoard operates via a highly realistic **Mock State Engine**. 
-- **Frontend:** Hosted on Vercel
-- **Backend:** Hosted on Render
-- **Database/Cluster:** In-memory Mock State simulating Kubernetes ReplicaSets, Deployments, and Pods.
-- **Goal Achieved:** Provides a zero-cost, instantly accessible portfolio demonstration of Kubernetes management without the overhead of cloud infrastructure, accurately mimicking how Kubernetes self-heals and handles state transitions.
+Validate the direction with one maintainer and a few users. Ask where the last outage was announced, what people still needed to know, and whether the organization would pilot a shared status link. Test the prototype by asking visitors to identify the affected service and available workaround on their first visit. Measure time to publish an update and how often users need to ask for clarification.
 
----
+## Engineering priorities
 
-## Future Major Release: v2.0.0 (The True Cloud-Native Platform)
-**Status:** Planned 
-The goal of v2.0 is to replace the Mock Engine with a real, cloud-hosted Kubernetes cluster capable of actually cloning, building, and deploying live applications from GitHub over the internet.
-
-### Proposed Architecture (The "Split Cloud" approach)
-Because free-tier serverless platforms (like Render) do not grant access to the underlying Docker daemon required to build images, the backend must be migrated to a dedicated Virtual Machine.
-
-1. **Frontend (Vercel):** Remains on Vercel for fast, global, Edge-network delivery.
-2. **Backend & Cluster (GCP Compute Engine):**
-   - **Infrastructure:** A single `e2-medium` (2 vCPU, 4GB RAM) VM on Google Cloud.
-   - **Cluster:** Minikube or k3s installed directly on the VM.
-   - **Backend:** The FastAPI service runs natively on the VM, possessing local access to the `docker` and `kubectl` binaries.
-
-### The CI/CD Workflow in v2.0
-1. User submits a GitHub URL on the Vercel frontend.
-2. Vercel sends a webhook to the FastAPI backend on the GCP VM.
-3. The backend runs `git clone` onto the VM's local filesystem.
-4. The backend runs `docker build` using the VM's native Docker daemon.
-5. The backend runs `minikube image load` to push the image directly into the cluster cache.
-6. The backend runs `kubectl apply` to launch the pods.
-
-### DevOps Requirements & Blockers to Solve
-To make this architecture function securely over the internet, the following DevOps pipelines must be established:
-
-- **SSL & Mixed Content Policy:** Vercel (HTTPS) cannot communicate with a raw VM IP (HTTP). We must configure a dynamic DNS (e.g., DuckDNS) and install **Nginx + Let's Encrypt** on the VM to act as a reverse proxy to FastAPI.
-- **WebSocket Routing:** Nginx must be configured to upgrade connections to allow the real-time CI/CD terminal logs to stream back to the Vercel frontend.
-- **Dynamic Ingress (Optional but recommended):** If users want to actually *visit* the apps they deploy, an Nginx Ingress Controller must be installed inside Minikube to route dynamic subdomains (e.g., `app-name.yourdomain.com`) to the correct internal ClusterIP services.
+1. **Keep public demo operation explicit.** Use forced mock mode for public hosting and maintain test and build checks on source changes. Document how to verify live behavior against a disposable local cluster.
+2. **Constrain real-cluster access.** Authorize REST and WebSocket operations at FastAPI, use a namespace-scoped Kubernetes account, and keep arbitrary repository builds outside the shared API process. Make live integration tests cover permissions, rollout behavior, and stream cleanup.
+3. **Build one public workflow after validation.** A maintainer publishes an incident and updates. A visitor reads the current impact and suggested workaround without signing in. Persist the incident timeline and test that retries cannot publish duplicate updates. Kubernetes rollout data can become optional operator evidence if the pilot needs it.
+4. **Refine around observed use.** Prioritize the main task on mobile and desktop and verify empty, unavailable, and resolved states. Decide whether the operator dashboard is worth maintaining based on the pilot's needs.
