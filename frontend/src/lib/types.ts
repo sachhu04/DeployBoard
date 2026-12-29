@@ -28,7 +28,7 @@ export interface Service {
   type: string;
   cluster_ip: string;
   port: number;
-  target_port: number;
+  target_port: number | string;
   age: string;
 }
 

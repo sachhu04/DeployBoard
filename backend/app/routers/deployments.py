@@ -6,13 +6,13 @@ import logging
 from copy import deepcopy
 from typing import Optional
 
-import yaml
 from fastapi import APIRouter, HTTPException, Query
 from kubernetes.client import V1Deployment
 from kubernetes.client.rest import ApiException
 
 from app.k8s.client import get_kube_client
 from app.k8s import mock_data
+from app.k8s.resource_yaml import apply_resource_yaml, parse_resource_yaml, read_resource_yaml
 from app.models.schemas import ActionResponse, ApplyYamlRequest, DeploymentResponse, ScaleRequest
 import random
 from datetime import datetime, timezone
@@ -326,95 +326,48 @@ def rollback_deployment(name: str, namespace: str = Query("default")):
 
 @router.get("/{name}/yaml")
 def get_deployment_yaml(name: str, namespace: str = Query("default")):
-    kube = get_kube_client()
-
-    if kube.is_mock:
+    if get_kube_client().is_mock:
         return {"yaml": mock_data.mock_deployment_yaml(name, namespace)}
-
-    try:
-        import subprocess
-        process = subprocess.run(
-            ["kubectl", "get", "deployment", name, "-n", namespace, "-o", "yaml"],
-            capture_output=True,
-            text=True
-        )
-        if process.returncode != 0:
-            raise HTTPException(status_code=500, detail=process.stderr)
-            
-        return {"yaml": process.stdout}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return {"yaml": read_resource_yaml("Deployment", name, namespace)}
 
 
 @router.put("/{name}/yaml", response_model=ActionResponse)
-def apply_deployment_yaml(
-    name: str,
-    body: ApplyYamlRequest,
-    namespace: str = Query("default"),
-):
-    kube = get_kube_client()
-    kubectl_cmd = "kubectl apply -f deployment.yaml"
-    explanation = (
-        f"Applies the provided YAML configuration to the deployment '{name}'. "
-        f"Kubernetes will calculate the difference and update the resource."
+def apply_deployment_yaml(name: str, body: ApplyYamlRequest, namespace: str = Query("default")):
+    resource = parse_resource_yaml(
+        body.yaml_content, kind="Deployment", api_version="apps/v1", name=name, namespace=namespace
     )
-
-    if kube.is_mock:
+    if get_kube_client().is_mock:
         try:
-            dep_dict = yaml.safe_load(body.yaml_content)
-        except yaml.YAMLError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid YAML: {exc}")
-            
+            spec = resource.get("spec", {})
+            replicas = spec.get("replicas")
+            containers = spec.get("template", {}).get("spec", {}).get("containers", [])
+            image = containers[0].get("image") if containers else None
+            if replicas is not None and (type(replicas) is not int or replicas < 0):
+                raise ValueError
+            if image is not None and not isinstance(image, str):
+                raise ValueError
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid Deployment spec") from exc
+
         mock_data._init_mock_state()
         dep = next((d for d in mock_data._MOCK_STATE["deployments"] if d["name"] == name and d["namespace"] == namespace), None)
-        if dep:
-            spec = dep_dict.get("spec", {})
-            if "replicas" in spec:
-                dep["desired_replicas"] = spec["replicas"]
-                dep["ready_replicas"] = spec["replicas"]
-            
-            containers = spec.get("template", {}).get("spec", {}).get("containers", [])
-            if containers and "image" in containers[0]:
-                dep["image"] = containers[0]["image"]
-                
-        return ActionResponse(
-            success=True,
-            message=f"Applied YAML configuration for {name} (mock)",
-            kubectl_command=kubectl_cmd,
-            explanation=explanation,
-        )
+        if dep and replicas is not None:
+            dep["desired_replicas"] = replicas
+            dep["ready_replicas"] = replicas
+        if dep and image is not None:
+            dep["image"] = image
+        message = f"Applied YAML configuration for {name} (mock)"
+    else:
+        output = apply_resource_yaml(resource, namespace)
+        message = "\n".join(filter(None, (f"Applied YAML configuration for {name}", output)))
 
-    try:
-        # Load YAML just to validate it's valid YAML and matches the name
-        try:
-            dep_dict = yaml.safe_load(body.yaml_content)
-        except yaml.YAMLError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid YAML: {exc}")
-            
-        if dep_dict.get("metadata", {}).get("name") != name:
-            raise HTTPException(status_code=400, detail="Deployment name in YAML does not match URL")
+    return ActionResponse(
+        success=True,
+        message=message,
+        kubectl_command=f"kubectl apply -n {namespace} -f deployment.yaml",
+        explanation=f"Updates the configuration for deployment '{name}'.",
+    )
 
-        # Use kubectl apply directly for robust 3-way merge patching
-        import subprocess
-        process = subprocess.run(
-            ["kubectl", "apply", "-n", namespace, "-f", "-"],
-            input=body.yaml_content.encode("utf-8"),
-            capture_output=True
-        )
-        
-        if process.returncode != 0:
-            raise HTTPException(status_code=500, detail=process.stderr.decode("utf-8"))
-
-        return ActionResponse(
-            success=True,
-            message=f"Applied YAML configuration for {name}\\n{process.stdout.decode('utf-8').strip()}",
-            kubectl_command=kubectl_cmd,
-            explanation=explanation,
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 @router.delete("/{name}", response_model=ActionResponse)
 def delete_deployment(name: str, namespace: str = Query("default")):

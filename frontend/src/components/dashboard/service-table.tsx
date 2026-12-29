@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "framer-motion";
+import { FileCode } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -11,6 +13,8 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { YamlDialog } from "./yaml-dialog";
 import type { Service } from "@/lib/types";
 
 interface ServiceTableProps {
@@ -25,6 +29,8 @@ const typeColors: Record<string, string> = {
 };
 
 export function ServiceTable({ services, isLoading }: ServiceTableProps) {
+  const [selectedYamlService, setSelectedYamlService] = useState<Service | null>(null);
+
   if (isLoading) {
     return (
       <div className="space-y-3">
@@ -57,6 +63,9 @@ export function ServiceTable({ services, isLoading }: ServiceTableProps) {
             </TableHead>
             <TableHead className="text-xs text-muted-foreground font-medium">
               Age
+            </TableHead>
+            <TableHead className="text-right text-xs text-muted-foreground font-medium w-[80px]">
+              Actions
             </TableHead>
           </TableRow>
         </TableHeader>
@@ -92,6 +101,20 @@ export function ServiceTable({ services, isLoading }: ServiceTableProps) {
               <TableCell className="text-sm text-muted-foreground">
                 {svc.age}
               </TableCell>
+              <TableCell className="text-right">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 text-muted-foreground hover:text-blue-500 hover:bg-blue-500/10"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedYamlService(svc);
+                  }}
+                  title="View YAML"
+                >
+                  <FileCode className="h-4 w-4" />
+                </Button>
+              </TableCell>
             </motion.tr>
           ))}
         </TableBody>
@@ -101,6 +124,10 @@ export function ServiceTable({ services, isLoading }: ServiceTableProps) {
           No services found in this namespace.
         </div>
       )}
+      <YamlDialog
+        resource={selectedYamlService ? { type: "services", data: selectedYamlService } : null}
+        onClose={() => setSelectedYamlService(null)}
+      />
     </div>
   );
 }

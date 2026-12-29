@@ -301,6 +301,68 @@ spec:
 """
 
 
+def mock_pod_yaml(name: str, namespace: str = "default") -> str:
+    _init_mock_state()
+    pod = next((p for p in _MOCK_STATE["pods"] if p["name"] == name and p["namespace"] == namespace), None)
+    workload = pod["deployment"] if pod else name.rsplit("-", 2)[0]
+    deployment = next((d for d in _MOCK_STATE["deployments"] if d["name"] == workload and d["namespace"] == namespace), None)
+    image = deployment["image"] if deployment else _IMAGES[0]
+    node = pod["node"] if pod else _NODE_NAMES[0]
+
+    return f"""apiVersion: v1
+kind: Pod
+metadata:
+  name: {name}
+  namespace: {namespace}
+  labels:
+    app: {workload}
+    managed-by: deployboard
+spec:
+  containers:
+  - name: {workload}
+    image: {image}
+    ports:
+    - containerPort: 8080
+    resources:
+      requests:
+        memory: "64Mi"
+        cpu: "50m"
+      limits:
+        memory: "128Mi"
+        cpu: "250m"
+  nodeName: {node}
+  restartPolicy: Always
+"""
+
+
+def mock_service_yaml(name: str, namespace: str = "default") -> str:
+    _init_mock_state()
+    svc = next((s for s in _MOCK_STATE["services"] if s["name"] == name and s["namespace"] == namespace), None)
+
+    svc_type = svc["type"] if svc else "ClusterIP"
+    port = svc["port"] if svc else 80
+    target_port = svc["target_port"] if svc else 8080
+    cluster_ip = svc["cluster_ip"] if svc else "10.96.0.10"
+
+    return f"""apiVersion: v1
+kind: Service
+metadata:
+  name: {name}
+  namespace: {namespace}
+  labels:
+    app: {name.replace('-svc', '')}
+spec:
+  type: {svc_type}
+  clusterIP: {cluster_ip}
+  ports:
+  - port: {port}
+    targetPort: {target_port}
+    protocol: TCP
+  selector:
+    app: {name.replace('-svc', '')}
+"""
+
+
 def mock_log_line() -> str:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     return f"{ts}  {random.choice(_LOG_LINES)}"
