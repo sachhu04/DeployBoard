@@ -36,18 +36,21 @@ def list_pods(namespace: Optional[str] = Query(None)):
             spec_obj = getattr(p, "spec", None)
 
             status = status_obj.phase if status_obj and status_obj.phase else "Unknown"
-            
-            if p.metadata and getattr(p.metadata, "deletion_timestamp", None):
-                status = "Terminating"
-                
             restarts = 0
             if status_obj and status_obj.container_statuses:
                 restarts = sum(cs.restart_count for cs in status_obj.container_statuses)
-                # Check for CrashLoopBackOff
                 for cs in status_obj.container_statuses:
-                    if getattr(cs, "state", None) and getattr(cs.state, "waiting", None) and getattr(cs.state.waiting, "reason", None):
-                        status = cs.state.waiting.reason
+                    state = cs.state
+                    if not state:
+                        continue
+                    if state.waiting and state.waiting.reason:
+                        status = state.waiting.reason
                         break
+                    if state.terminated and state.terminated.exit_code != 0:
+                        status = state.terminated.reason or "Error"
+
+            if p.metadata and p.metadata.deletion_timestamp:
+                status = "Terminating"
 
             node_name = spec_obj.node_name if spec_obj and spec_obj.node_name else "Pending"
             pod_ip = status_obj.pod_ip if status_obj and status_obj.pod_ip else "N/A"

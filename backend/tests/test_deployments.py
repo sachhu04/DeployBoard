@@ -1,3 +1,52 @@
+import pytest
+from kubernetes.client import (
+    V1Deployment,
+    V1DeploymentCondition,
+    V1DeploymentSpec,
+    V1DeploymentStatus,
+    V1LabelSelector,
+    V1ObjectMeta,
+    V1PodTemplateSpec,
+)
+
+
+@pytest.mark.parametrize(
+    ("reason", "updated_replicas", "expected_status"),
+    [
+        ("ReplicaSetUpdated", 1, "Progressing"),
+        ("ProgressDeadlineExceeded", 1, "Failed"),
+        ("NewReplicaSetAvailable", 3, "Available"),
+    ],
+)
+def test_reports_rollout_even_when_old_pods_are_ready(
+    client, mock_kube_client, reason, updated_replicas, expected_status
+):
+    deployment = V1Deployment(
+        metadata=V1ObjectMeta(name="frontend", namespace="default", generation=2),
+        spec=V1DeploymentSpec(
+            replicas=3, selector=V1LabelSelector(), template=V1PodTemplateSpec()
+        ),
+        status=V1DeploymentStatus(
+            observed_generation=2,
+            replicas=3,
+            ready_replicas=3,
+            available_replicas=3,
+            updated_replicas=updated_replicas,
+            conditions=[V1DeploymentCondition(
+                type="Progressing",
+                status="False" if reason == "ProgressDeadlineExceeded" else "True",
+                reason=reason,
+            )],
+        ),
+    )
+    mock_kube_client.apps_v1.list_namespaced_deployment.return_value.items = [deployment]
+
+    response = client.get("/api/deployments?namespace=default")
+
+    assert response.status_code == 200
+    assert response.json()[0]["status"] == expected_status
+
+
 def test_list_deployments_success(client, mock_kube_client):
     mock_kube_client.apps_v1.list_namespaced_deployment.return_value.items = []
     

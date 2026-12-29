@@ -2,7 +2,7 @@ import time
 import random
 import logging
 from typing import List, Dict, Any
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from kubernetes import client
 
 from app.k8s.client import get_kube_client
@@ -78,6 +78,8 @@ def get_cluster_metrics():
         nodes_metrics = custom_api.list_cluster_custom_object(
             "metrics.k8s.io", "v1beta1", "nodes", _request_timeout=2
         )
+        if not nodes_metrics.get("items"):
+            raise HTTPException(status_code=503, detail="Cluster metrics are unavailable")
         
         total_cpu_cores = 0.0
         total_mem_bytes = 0.0
@@ -125,7 +127,8 @@ def get_cluster_metrics():
             ]
         }
 
-    except Exception as e:
-        logger.error(f"Failed to fetch real metrics: {e}")
-        # Metrics server might still be starting, fallback to mock
-        return get_mock_metrics()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Failed to fetch live metrics: %s", exc)
+        raise HTTPException(status_code=503, detail="Cluster metrics are unavailable") from exc
