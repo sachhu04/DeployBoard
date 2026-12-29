@@ -21,26 +21,15 @@ export function LogViewer() {
   const { namespace } = useNamespaceContext();
   const { data: pods } = usePods(namespace);
   const [selectedPod, setSelectedPod] = useState("");
+  const activePod = pods?.find((pod) => pod.name === selectedPod)?.name ?? pods?.[0]?.name ?? "";
   const [searchQuery, setSearchQuery] = useState("");
   const [autoScroll, setAutoScroll] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const { logs, isConnected, isPaused, pause, resume, clear } = useLogStream({
     namespace,
-    podName: selectedPod,
-    enabled: !!selectedPod,
+    podName: activePod,
   });
-
-  // Auto-select first pod or reset if not in list
-  useEffect(() => {
-    if (pods && pods.length > 0) {
-      if (!selectedPod || !pods.find((p) => p.name === selectedPod)) {
-        setSelectedPod(pods[0].name);
-      }
-    } else if (pods && pods.length === 0) {
-      setSelectedPod("");
-    }
-  }, [pods, selectedPod]);
 
   // Auto-scroll
   useEffect(() => {
@@ -59,7 +48,7 @@ export function LogViewer() {
     <div className="space-y-4">
       {/* Controls */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-        <Select value={selectedPod} onValueChange={(v) => v && setSelectedPod(v)}>
+        <Select value={activePod} onValueChange={(v) => v && setSelectedPod(v)}>
           <SelectTrigger className="w-[280px] h-9 text-sm bg-white/[0.04] border-white/[0.08]">
             <SelectValue placeholder="Select a pod" />
           </SelectTrigger>
@@ -125,9 +114,9 @@ export function LogViewer() {
       </div>
 
       {/* kubectl hint */}
-      {selectedPod && (
+      {activePod && (
         <KubectlHint
-          command={`kubectl logs -f ${selectedPod} -n ${namespace}`}
+          command={`kubectl logs -f ${activePod} -n ${namespace}`}
           explanation="Streams the stdout/stderr output from the selected pod container in real-time. The -f flag follows new log entries as they appear."
         />
       )}
@@ -142,7 +131,7 @@ export function LogViewer() {
             <div className="w-3 h-3 rounded-full bg-green-500/80 cursor-pointer hover:bg-green-500 transition-colors" />
           </div>
           <div className="flex-1 text-center font-mono text-[10px] text-muted-foreground font-medium uppercase tracking-wider flex items-center justify-center gap-2">
-            kubectl logs -f {selectedPod || "none"}
+            kubectl logs -f {activePod || "none"}
           </div>
           <div className="w-16" /> {/* Spacer for balance */}
         </div>
@@ -151,7 +140,7 @@ export function LogViewer() {
           <div className="p-4 font-mono text-xs leading-relaxed text-[#00ff00]">
           {filteredLogs.length === 0 ? (
             <div className="flex items-center justify-center py-20 text-muted-foreground text-sm">
-              {selectedPod
+              {activePod
                 ? "Waiting for log output..."
                 : "Select a pod to start streaming logs"}
             </div>

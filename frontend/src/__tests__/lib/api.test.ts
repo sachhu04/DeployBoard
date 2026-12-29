@@ -1,42 +1,23 @@
-import { describe, it, expect } from 'vitest';
-import { getExecWebSocketUrl } from '@/lib/api';
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-describe('API Utils', () => {
-  describe('getExecWebSocketUrl', () => {
-    it('constructs correct wss url for https protocol', () => {
-      // Mock window.location
-      const originalLocation = window.location;
-      
-      // @ts-ignore
-      delete window.location;
-      window.location = {
-        ...originalLocation,
-        protocol: 'https:',
-        host: 'example.com:443',
-      };
-      
-      const url = getExecWebSocketUrl('default', 'test-pod');
-      expect(url).toBe('wss://example.com:443/api/ws/exec/default/test-pod');
-      
-      window.location = originalLocation;
-    });
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetModules();
+});
 
-    it('constructs correct ws url for http protocol', () => {
-      // Mock window.location
-      const originalLocation = window.location;
-      
-      // @ts-ignore
-      delete window.location;
-      window.location = {
-        ...originalLocation,
-        protocol: 'http:',
-        host: 'localhost:3000',
-      };
-      
-      const url = getExecWebSocketUrl('default', 'test-pod');
-      expect(url).toBe('ws://localhost:3000/api/ws/exec/default/test-pod');
-      
-      window.location = originalLocation;
-    });
+describe("WebSocket URLs", () => {
+  it.each([
+    ["https://example.com", "wss://example.com"],
+    ["http://localhost:8000", "ws://localhost:8000"],
+  ])("uses the API origin %s for both streams", async (apiOrigin, socketOrigin) => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", apiOrigin);
+    const { getExecWebSocketUrl, getLogWebSocketUrl } = await import("@/lib/api");
+
+    expect(getExecWebSocketUrl("default", "test-pod")).toBe(
+      `${socketOrigin}/ws/exec/default/test-pod`,
+    );
+    expect(getLogWebSocketUrl("default", "test-pod")).toBe(
+      `${socketOrigin}/ws/logs/default/test-pod`,
+    );
   });
 });
