@@ -1,11 +1,18 @@
+from copy import deepcopy
+
 import pytest
+from kubernetes.client.rest import ApiException
 from kubernetes.client import (
     V1Deployment,
     V1DeploymentCondition,
     V1DeploymentSpec,
     V1DeploymentStatus,
     V1LabelSelector,
+    V1LabelSelectorRequirement,
     V1ObjectMeta,
+    V1OwnerReference,
+    V1ReplicaSet,
+    V1ReplicaSetSpec,
     V1PodTemplateSpec,
 )
 
@@ -91,21 +98,79 @@ def test_restart_deployment_success(client, mock_kube_client):
     assert "Restarted deployment" in response.json()["message"]
     mock_kube_client.apps_v1.patch_namespaced_deployment.assert_called_once()
 
-def test_rollback_deployment_error_no_rs(client, mock_kube_client):
-    mock_rs = type("MockRS", (), {"items": []})()
-    mock_kube_client.apps_v1.list_namespaced_replica_set.return_value = mock_rs
-    response = client.post("/api/deployments/test-dep/rollback?namespace=default")
-    assert response.status_code == 400
-    assert "No previous revision found" in response.json()["detail"]
+@pytest.fixture
+def rollback_history(mock_kube_client):
+    selector = V1LabelSelector(
+        match_labels={"component": "web"},
+        match_expressions=[V1LabelSelectorRequirement(key="track", operator="In", values=["stable"])],
+    )
+    dep = V1Deployment(
+        metadata=V1ObjectMeta(
+            uid="web-uid", resource_version="123", annotations={"deployment.kubernetes.io/revision": "10"}
+        ),
+        spec=V1DeploymentSpec(selector=selector, template=V1PodTemplateSpec()),
+    )
 
-def test_rollback_deployment_success(client, mock_kube_client):
-    mock_rs = type("MockRS", (), {"items": []})()
-    mock_kube_client.apps_v1.list_namespaced_replica_set.return_value = mock_rs
-    
-    # Normally this would raise a 400 because there are no replica sets to rollback to in this mock setup.
-    response = client.post("/api/deployments/test-dep/rollback?namespace=default")
+    def replica_set(revision, owner_uid="web-uid"):
+        return V1ReplicaSet(
+            metadata=V1ObjectMeta(
+                annotations={"deployment.kubernetes.io/revision": revision},
+                owner_references=[V1OwnerReference(
+                    api_version="apps/v1", kind="Deployment", name="web", uid=owner_uid, controller=True
+                )],
+            ),
+            spec=V1ReplicaSetSpec(
+                selector=selector,
+                template=V1PodTemplateSpec(metadata=V1ObjectMeta(labels={
+                    "component": "web", "track": "stable", "version": revision, "pod-template-hash": "hash",
+                })),
+            ),
+        )
+
+    api = mock_kube_client.apps_v1
+    api.read_namespaced_deployment.return_value = dep
+    older = replica_set("9")
+    api.list_namespaced_replica_set.return_value.items = [
+        replica_set("2"), replica_set("10"), older, replica_set("invalid"), replica_set("11", "unrelated"),
+    ]
+    return api, older
+
+
+def test_rollback_requires_previous_owned_revision(client, rollback_history):
+    api, _ = rollback_history
+    api.list_namespaced_replica_set.return_value.items = []
+
+    response = client.post("/api/deployments/web/rollback?namespace=demo")
+
     assert response.status_code == 400
-    assert "No previous revision found" in response.json()["detail"]
+    assert response.json()["detail"] == "No previous revision found"
+    api.replace_namespaced_deployment.assert_not_called()
+
+
+def test_rollback_uses_selector_owner_and_numeric_revision(client, rollback_history):
+    api, older = rollback_history
+    before = deepcopy(older.spec.template.metadata.labels)
+
+    response = client.post("/api/deployments/web/rollback?namespace=demo")
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "Requested rollback of web to revision 9"
+    api.list_namespaced_replica_set.assert_called_once_with("demo", label_selector="component=web,track in (stable)")
+    deployment = api.replace_namespaced_deployment.call_args.args[2]
+    assert deployment.metadata.resource_version == "123"
+    assert deployment.spec.template.metadata.labels == {"component": "web", "track": "stable", "version": "9"}
+    assert older.spec.template.metadata.labels == before
+
+
+def test_rollback_reports_concurrent_deployment_change(client, rollback_history):
+    api, _ = rollback_history
+    api.replace_namespaced_deployment.side_effect = ApiException(status=409)
+
+    response = client.post("/api/deployments/web/rollback?namespace=demo")
+
+    assert response.status_code == 409
+    assert "Refresh and retry" in response.json()["detail"]
+
 
 def test_get_deployment_yaml(client, mock_kube_client):
     from unittest.mock import patch

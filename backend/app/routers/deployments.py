@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
 from typing import Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException, Query
 from kubernetes.client import V1Deployment
+from kubernetes.client.rest import ApiException
 
 from app.k8s.client import get_kube_client
 from app.k8s import mock_data
@@ -218,7 +220,7 @@ def rollback_deployment(name: str, namespace: str = Query("default")):
     kubectl_cmd = f"kubectl rollout undo deployment {name} -n {namespace}"
     explanation = (
         f"Rolls back deployment '{name}' to the previous revision. "
-        f"Kubernetes will switch to the last known-good ReplicaSet."
+        "Check rollout status to confirm the previous template becomes available."
     )
 
     if kube.is_mock:
@@ -265,34 +267,59 @@ def rollback_deployment(name: str, namespace: str = Query("default")):
         )
 
     try:
-        # The K8s Python client doesn't have a direct rollback method for apps/v1.
-        # We patch the deployment to trigger a rollback by reverting the template.
         dep = kube.apps_v1.read_namespaced_deployment(name, namespace)
+        selector = dep.spec.selector
+        labels = [f"{key}={value}" for key, value in (selector.match_labels or {}).items()]
+        for expression in selector.match_expressions or []:
+            if expression.operator in {"In", "NotIn"}:
+                labels.append(f"{expression.key} {expression.operator.lower()} ({','.join(expression.values)})")
+            elif expression.operator == "DoesNotExist":
+                labels.append(f"!{expression.key}")
+            else:
+                labels.append(expression.key)
+
         rs_list = kube.apps_v1.list_namespaced_replica_set(
-            namespace, label_selector=f"app={name}"
+            namespace, label_selector=",".join(labels)
         )
-        if len(rs_list.items) < 2:
+        revision_key = "deployment.kubernetes.io/revision"
+        revisions = {}
+        for rs in rs_list.items:
+            if not any(owner.controller and owner.uid == dep.metadata.uid for owner in rs.metadata.owner_references or []):
+                continue
+            try:
+                revision = int((rs.metadata.annotations or {}).get(revision_key, ""))
+            except ValueError:
+                continue
+            if revision > 0:
+                revisions[revision] = rs
+
+        try:
+            current_revision = int((dep.metadata.annotations or {}).get(revision_key, ""))
+        except ValueError:
+            current_revision = max(revisions, default=0)
+        previous_revision = max((revision for revision in revisions if revision < current_revision), default=None)
+        if previous_revision is None:
             raise HTTPException(status_code=400, detail="No previous revision found")
 
-        sorted_rs = sorted(
-            rs_list.items,
-            key=lambda rs: rs.metadata.annotations.get(
-                "deployment.kubernetes.io/revision", "0"
-            ),
-            reverse=True,
-        )
-        previous_rs = sorted_rs[1]
-        dep.spec.template = previous_rs.spec.template
+        template = deepcopy(revisions[previous_revision].spec.template)
+        if template.metadata and template.metadata.labels:
+            template.metadata.labels.pop("pod-template-hash", None)
+        dep.spec.template = template
+        # Kubernetes uses resourceVersion on replace to reject concurrent edits.
         kube.apps_v1.replace_namespaced_deployment(name, namespace, dep)
 
         return ActionResponse(
             success=True,
-            message=f"Rolled back deployment {name}",
+            message=f"Requested rollback of {name} to revision {previous_revision}",
             kubectl_command=kubectl_cmd,
             explanation=explanation,
         )
     except HTTPException:
         raise
+    except ApiException as exc:
+        if exc.status == 409:
+            raise HTTPException(status_code=409, detail="Deployment changed during rollback. Refresh and retry.") from exc
+        raise HTTPException(status_code=exc.status or 500, detail=exc.reason) from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
