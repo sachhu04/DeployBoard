@@ -1,17 +1,6 @@
 import type { Metadata } from "next";
-import { Fira_Code, JetBrains_Mono } from "next/font/google";
 import { Providers } from "@/components/providers";
 import "./globals.css";
-
-const firaCode = Fira_Code({
-  variable: "--font-sans", // Using Fira Code for all sans-serif UI elements to give a global hacker vibe
-  subsets: ["latin"],
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-mono",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: "DeployBoard — Kubernetes Management Platform",
@@ -34,10 +23,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="en"
-      className={`${firaCode.variable} ${jetbrainsMono.variable} dark h-full antialiased`}
-    >
+    <html lang="en" className="dark h-full antialiased">
       <body className="min-h-full flex flex-col">
         <Providers>{children}</Providers>
       </body>

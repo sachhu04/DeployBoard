@@ -3,19 +3,45 @@
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
 from typing import Optional
 
-import yaml
 from fastapi import APIRouter, HTTPException, Query
+from kubernetes.client import V1Deployment
+from kubernetes.client.rest import ApiException
 
 from app.k8s.client import get_kube_client
 from app.k8s import mock_data
+from app.k8s.resource_yaml import apply_resource_yaml, parse_resource_yaml, read_resource_yaml
 from app.models.schemas import ActionResponse, ApplyYamlRequest, DeploymentResponse, ScaleRequest
 import random
 from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/deployments", tags=["deployments"])
+
+
+def _rollout_status(deployment: V1Deployment, desired: int) -> str:
+    if deployment.metadata.deletion_timestamp:
+        return "Terminating"
+
+    status = deployment.status
+    if not status or (status.observed_generation or 0) < (deployment.metadata.generation or 0):
+        return "Progressing"
+
+    if any(
+        condition.type == "Progressing" and condition.reason == "ProgressDeadlineExceeded"
+        for condition in status.conditions or []
+    ):
+        return "Failed"
+
+    if desired == 0 and not status.replicas:
+        return "Scaled Down"
+
+    if desired == status.updated_replicas == status.replicas == status.available_replicas:
+        return "Available"
+
+    return "Progressing"
 
 
 @router.get("", response_model=list[DeploymentResponse])
@@ -48,7 +74,7 @@ def list_deployments(namespace: Optional[str] = Query(None)):
                 namespace=d.metadata.namespace,
                 ready_replicas=ready,
                 desired_replicas=desired,
-                status="Available" if ready == desired and desired > 0 else "Progressing" if desired > 0 else "Terminating",
+                status=_rollout_status(d, desired),
                 image=image,
                 age=str(age_delta),
                 created_at=age_delta.isoformat() if age_delta else "",
@@ -194,7 +220,7 @@ def rollback_deployment(name: str, namespace: str = Query("default")):
     kubectl_cmd = f"kubectl rollout undo deployment {name} -n {namespace}"
     explanation = (
         f"Rolls back deployment '{name}' to the previous revision. "
-        f"Kubernetes will switch to the last known-good ReplicaSet."
+        "Check rollout status to confirm the previous template becomes available."
     )
 
     if kube.is_mock:
@@ -241,129 +267,107 @@ def rollback_deployment(name: str, namespace: str = Query("default")):
         )
 
     try:
-        # The K8s Python client doesn't have a direct rollback method for apps/v1.
-        # We patch the deployment to trigger a rollback by reverting the template.
         dep = kube.apps_v1.read_namespaced_deployment(name, namespace)
+        selector = dep.spec.selector
+        labels = [f"{key}={value}" for key, value in (selector.match_labels or {}).items()]
+        for expression in selector.match_expressions or []:
+            if expression.operator in {"In", "NotIn"}:
+                labels.append(f"{expression.key} {expression.operator.lower()} ({','.join(expression.values)})")
+            elif expression.operator == "DoesNotExist":
+                labels.append(f"!{expression.key}")
+            else:
+                labels.append(expression.key)
+
         rs_list = kube.apps_v1.list_namespaced_replica_set(
-            namespace, label_selector=f"app={name}"
+            namespace, label_selector=",".join(labels)
         )
-        if len(rs_list.items) < 2:
+        revision_key = "deployment.kubernetes.io/revision"
+        revisions = {}
+        for rs in rs_list.items:
+            if not any(owner.controller and owner.uid == dep.metadata.uid for owner in rs.metadata.owner_references or []):
+                continue
+            try:
+                revision = int((rs.metadata.annotations or {}).get(revision_key, ""))
+            except ValueError:
+                continue
+            if revision > 0:
+                revisions[revision] = rs
+
+        try:
+            current_revision = int((dep.metadata.annotations or {}).get(revision_key, ""))
+        except ValueError:
+            current_revision = max(revisions, default=0)
+        previous_revision = max((revision for revision in revisions if revision < current_revision), default=None)
+        if previous_revision is None:
             raise HTTPException(status_code=400, detail="No previous revision found")
 
-        sorted_rs = sorted(
-            rs_list.items,
-            key=lambda rs: rs.metadata.annotations.get(
-                "deployment.kubernetes.io/revision", "0"
-            ),
-            reverse=True,
-        )
-        previous_rs = sorted_rs[1]
-        dep.spec.template = previous_rs.spec.template
+        template = deepcopy(revisions[previous_revision].spec.template)
+        if template.metadata and template.metadata.labels:
+            template.metadata.labels.pop("pod-template-hash", None)
+        dep.spec.template = template
+        # Kubernetes uses resourceVersion on replace to reject concurrent edits.
         kube.apps_v1.replace_namespaced_deployment(name, namespace, dep)
 
         return ActionResponse(
             success=True,
-            message=f"Rolled back deployment {name}",
+            message=f"Requested rollback of {name} to revision {previous_revision}",
             kubectl_command=kubectl_cmd,
             explanation=explanation,
         )
     except HTTPException:
         raise
+    except ApiException as exc:
+        if exc.status == 409:
+            raise HTTPException(status_code=409, detail="Deployment changed during rollback. Refresh and retry.") from exc
+        raise HTTPException(status_code=exc.status or 500, detail=exc.reason) from exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/{name}/yaml")
 def get_deployment_yaml(name: str, namespace: str = Query("default")):
-    kube = get_kube_client()
-
-    if kube.is_mock:
+    if get_kube_client().is_mock:
         return {"yaml": mock_data.mock_deployment_yaml(name, namespace)}
-
-    try:
-        import subprocess
-        process = subprocess.run(
-            ["kubectl", "get", "deployment", name, "-n", namespace, "-o", "yaml"],
-            capture_output=True,
-            text=True
-        )
-        if process.returncode != 0:
-            raise HTTPException(status_code=500, detail=process.stderr)
-            
-        return {"yaml": process.stdout}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return {"yaml": read_resource_yaml("Deployment", name, namespace)}
 
 
 @router.put("/{name}/yaml", response_model=ActionResponse)
-def apply_deployment_yaml(
-    name: str,
-    body: ApplyYamlRequest,
-    namespace: str = Query("default"),
-):
-    kube = get_kube_client()
-    kubectl_cmd = "kubectl apply -f deployment.yaml"
-    explanation = (
-        f"Applies the provided YAML configuration to the deployment '{name}'. "
-        f"Kubernetes will calculate the difference and update the resource."
+def apply_deployment_yaml(name: str, body: ApplyYamlRequest, namespace: str = Query("default")):
+    resource = parse_resource_yaml(
+        body.yaml_content, kind="Deployment", api_version="apps/v1", name=name, namespace=namespace
     )
-
-    if kube.is_mock:
+    if get_kube_client().is_mock:
         try:
-            dep_dict = yaml.safe_load(body.yaml_content)
-        except yaml.YAMLError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid YAML: {exc}")
-            
+            spec = resource.get("spec", {})
+            replicas = spec.get("replicas")
+            containers = spec.get("template", {}).get("spec", {}).get("containers", [])
+            image = containers[0].get("image") if containers else None
+            if replicas is not None and (type(replicas) is not int or replicas < 0):
+                raise ValueError
+            if image is not None and not isinstance(image, str):
+                raise ValueError
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid Deployment spec") from exc
+
         mock_data._init_mock_state()
         dep = next((d for d in mock_data._MOCK_STATE["deployments"] if d["name"] == name and d["namespace"] == namespace), None)
-        if dep:
-            spec = dep_dict.get("spec", {})
-            if "replicas" in spec:
-                dep["desired_replicas"] = spec["replicas"]
-                dep["ready_replicas"] = spec["replicas"]
-            
-            containers = spec.get("template", {}).get("spec", {}).get("containers", [])
-            if containers and "image" in containers[0]:
-                dep["image"] = containers[0]["image"]
-                
-        return ActionResponse(
-            success=True,
-            message=f"Applied YAML configuration for {name} (mock)",
-            kubectl_command=kubectl_cmd,
-            explanation=explanation,
-        )
+        if dep and replicas is not None:
+            dep["desired_replicas"] = replicas
+            dep["ready_replicas"] = replicas
+        if dep and image is not None:
+            dep["image"] = image
+        message = f"Applied YAML configuration for {name} (mock)"
+    else:
+        output = apply_resource_yaml(resource, namespace)
+        message = "\n".join(filter(None, (f"Applied YAML configuration for {name}", output)))
 
-    try:
-        # Load YAML just to validate it's valid YAML and matches the name
-        try:
-            dep_dict = yaml.safe_load(body.yaml_content)
-        except yaml.YAMLError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid YAML: {exc}")
-            
-        if dep_dict.get("metadata", {}).get("name") != name:
-            raise HTTPException(status_code=400, detail="Deployment name in YAML does not match URL")
+    return ActionResponse(
+        success=True,
+        message=message,
+        kubectl_command=f"kubectl apply -n {namespace} -f deployment.yaml",
+        explanation=f"Updates the configuration for deployment '{name}'.",
+    )
 
-        # Use kubectl apply directly for robust 3-way merge patching
-        import subprocess
-        process = subprocess.run(
-            ["kubectl", "apply", "-n", namespace, "-f", "-"],
-            input=body.yaml_content.encode("utf-8"),
-            capture_output=True
-        )
-        
-        if process.returncode != 0:
-            raise HTTPException(status_code=500, detail=process.stderr.decode("utf-8"))
-
-        return ActionResponse(
-            success=True,
-            message=f"Applied YAML configuration for {name}\\n{process.stdout.decode('utf-8').strip()}",
-            kubectl_command=kubectl_cmd,
-            explanation=explanation,
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 @router.delete("/{name}", response_model=ActionResponse)
 def delete_deployment(name: str, namespace: str = Query("default")):

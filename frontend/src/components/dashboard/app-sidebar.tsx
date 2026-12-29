@@ -121,7 +121,7 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className="px-4 py-4 space-y-4">
+      <SidebarFooter className="px-4 py-4">
         {session?.user && (
           <div className="flex items-center gap-3 rounded-lg bg-white/[0.03] border border-white/[0.06] p-3">
             {session.user.image ? (
@@ -147,15 +147,6 @@ export function AppSidebar() {
             </div>
           </div>
         )}
-        <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-3">
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground/50 mb-1">
-            Mode
-          </p>
-          <div className="flex items-center gap-2">
-            <div className="h-2 w-2 rounded-full bg-yellow animate-pulse" />
-            <span className="text-xs text-muted-foreground">Demo Mode</span>
-          </div>
-        </div>
       </SidebarFooter>
     </Sidebar>
   );

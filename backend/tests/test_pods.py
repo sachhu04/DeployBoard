@@ -1,3 +1,29 @@
+def test_list_pods_reports_failed_container_even_when_phase_is_running(client, mock_kube_client):
+    from kubernetes.client import (
+        V1ContainerState,
+        V1ContainerStateTerminated,
+        V1ContainerStatus,
+        V1ObjectMeta,
+        V1Pod,
+        V1PodStatus,
+    )
+
+    container = V1ContainerStatus(
+        image="nginx", image_id="nginx", name="nginx", ready=False, restart_count=2,
+        state=V1ContainerState(terminated=V1ContainerStateTerminated(exit_code=1, reason="Error")),
+    )
+    pod = V1Pod(
+        metadata=V1ObjectMeta(name="frontend", namespace="default"),
+        status=V1PodStatus(phase="Running", container_statuses=[container]),
+    )
+    mock_kube_client.core_v1.list_namespaced_pod.return_value.items = [pod]
+
+    response = client.get("/api/pods?namespace=default")
+
+    assert response.status_code == 200
+    assert response.json()[0]["status"] == "Error"
+
+
 def test_list_pods_success(client, mock_kube_client):
     from kubernetes.client.models.v1_pod_list import V1PodList
     from kubernetes.client.models.v1_pod import V1Pod

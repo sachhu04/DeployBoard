@@ -6,7 +6,6 @@ import { getLogWebSocketUrl } from "@/lib/api";
 interface UseLogStreamOptions {
   namespace: string;
   podName: string;
-  enabled?: boolean;
 }
 
 interface UseLogStreamReturn {
@@ -21,67 +20,63 @@ interface UseLogStreamReturn {
 export function useLogStream({
   namespace,
   podName,
-  enabled = true,
 }: UseLogStreamOptions): UseLogStreamReturn {
+  const streamId = `${namespace}/${podName}`;
+  const [previousStreamId, setPreviousStreamId] = useState(streamId);
   const [logs, setLogs] = useState<string[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
   const bufferRef = useRef<string[]>([]);
 
-  useEffect(() => {
-    if (!enabled || !podName || !namespace || isPaused) return;
-
-    // Reset logs and buffer when pod/namespace changes
+  if (streamId !== previousStreamId) {
+    setPreviousStreamId(streamId);
     setLogs([]);
-    bufferRef.current = [];
+    setIsConnected(false);
+  }
 
-    const wsUrl = getLogWebSocketUrl(namespace, podName);
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
+  useEffect(() => {
+    if (!namespace || !podName || isPaused) return;
+
+    const ws = new WebSocket(getLogWebSocketUrl(namespace, podName));
+
+    function flush() {
+      if (bufferRef.current.length === 0) return;
+      const batch = bufferRef.current;
+      bufferRef.current = [];
+      setLogs((previous) => [...previous, ...batch].slice(-1000));
+    }
 
     ws.onopen = () => setIsConnected(true);
 
     ws.onmessage = (event: MessageEvent) => {
-      const line = event.data as string;
-      bufferRef.current.push(line);
-
-      // Batch updates to avoid excessive re-renders
-      if (bufferRef.current.length >= 5) {
-        const batch = [...bufferRef.current];
-        bufferRef.current = [];
-        setLogs((prev) => [...prev, ...batch].slice(-1000)); // Keep last 1000 lines
-      }
+      bufferRef.current.push(event.data as string);
+      if (bufferRef.current.length >= 5) flush();
     };
 
     ws.onclose = () => setIsConnected(false);
     ws.onerror = () => setIsConnected(false);
 
-    // Flush remaining buffer periodically
-    const flushInterval = setInterval(() => {
-      if (bufferRef.current.length > 0) {
-        const batch = [...bufferRef.current];
-        bufferRef.current = [];
-        setLogs((prev) => [...prev, ...batch].slice(-1000));
-      }
-    }, 200);
+    const flushInterval = setInterval(flush, 200);
 
     return () => {
       clearInterval(flushInterval);
+      bufferRef.current = [];
+      ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
       ws.close();
-      wsRef.current = null;
     };
-  }, [namespace, podName, enabled, isPaused]);
+  }, [namespace, podName, isPaused]);
 
   const pause = useCallback(() => {
     setIsPaused(true);
-    wsRef.current?.close();
+    setIsConnected(false);
   }, []);
 
   const resume = useCallback(() => {
+    if (!isPaused) return;
+    // The backend sends a fresh tail when a socket connects.
+    setLogs([]);
     setIsPaused(false);
-    // Reconnection happens via the effect re-running
-  }, []);
+  }, [isPaused]);
 
   const clear = useCallback(() => {
     setLogs([]);

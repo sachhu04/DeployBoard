@@ -95,12 +95,30 @@ export const api = {
       `/api/pods/${name}?namespace=${namespace}`,
       { method: "DELETE" },
     ),
+  getPodYaml: (name: string, namespace = "default") =>
+    request<{ yaml: string }>(
+      `/api/pods/${name}/yaml?namespace=${namespace}`,
+    ),
+  applyPodYaml: (name: string, yamlContent: string, namespace = "default") =>
+    request<ActionResponse>(
+      `/api/pods/${name}/yaml?namespace=${namespace}`,
+      { method: "PUT", body: JSON.stringify({ yaml_content: yamlContent }) },
+    ),
 
   /* Services */
   listServices: (namespace?: string) => {
     const params = namespace ? `?namespace=${namespace}` : "";
     return request<Service[]>(`/api/services${params}`);
   },
+  getServiceYaml: (name: string, namespace = "default") =>
+    request<{ yaml: string }>(
+      `/api/services/${name}/yaml?namespace=${namespace}`,
+    ),
+  applyServiceYaml: (name: string, yamlContent: string, namespace = "default") =>
+    request<ActionResponse>(
+      `/api/services/${name}/yaml?namespace=${namespace}`,
+      { method: "PUT", body: JSON.stringify({ yaml_content: yamlContent }) },
+    ),
 
   /* Namespaces */
   listNamespaces: () => request<Namespace[]>("/api/namespaces"),

@@ -7,11 +7,11 @@ import "@xterm/xterm/css/xterm.css";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { getExecWebSocketUrl } from "@/lib/api";
-import { Skeleton } from "@/components/ui/skeleton";
 import type { Pod } from "@/lib/types";
 
 interface TerminalDialogProps {
@@ -20,12 +20,16 @@ interface TerminalDialogProps {
 }
 
 export function TerminalDialog({ pod, onClose }: TerminalDialogProps) {
+  if (!pod) return null;
+
+  return <PodTerminal key={`${pod.namespace}/${pod.name}`} pod={pod} onClose={onClose} />;
+}
+
+function PodTerminal({ pod, onClose }: { pod: Pod; onClose: () => void }) {
   const terminalRef = useRef<HTMLDivElement>(null);
   const [isConnected, setIsConnected] = useState(false);
   
   useEffect(() => {
-    if (!pod || !terminalRef.current) return;
-
     // Initialize xterm.js
     const term = new Terminal({
       cursorBlink: true,
@@ -50,14 +54,17 @@ export function TerminalDialog({ pod, onClose }: TerminalDialogProps) {
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     
-    // Mount terminal after a short delay to let Dialog CSS animation finish
+    const resizeObserver = new ResizeObserver(() => fitAddon.fit());
+    // The dialog portal can mount its content after this effect runs.
     const timer = setTimeout(() => {
-      if (terminalRef.current) {
+      const target = terminalRef.current;
+      if (target) {
         try {
-          term.open(terminalRef.current);
+          term.open(target);
           fitAddon.fit();
+          resizeObserver.observe(target);
         } catch (e) {
-          console.warn("xterm mount/fit error", e);
+          console.error("xterm mount error:", e);
         }
       }
     }, 100);
@@ -83,62 +90,34 @@ export function TerminalDialog({ pod, onClose }: TerminalDialogProps) {
     term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(data);
-        
-        // Local echo for simple mock mode typing
-        if (data === '\r') {
-           // enter key is handled by backend in mock
-        } else if (data === '\x7f') {
-          // simple backspace for visual feedback
-          term.write('\b \b');
-        } else {
-          term.write(data);
-        }
       }
     });
 
-    // Handle resize
-    const handleResize = () => fitAddon.fit();
-    window.addEventListener("resize", handleResize);
-
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("resize", handleResize);
-      ws.close();
+      resizeObserver.disconnect();
+      ws.onopen = ws.onmessage = ws.onclose = null;
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close();
+      }
       term.dispose();
     };
-  }, [pod]);
-
-  if (!pod) return null;
+  }, [pod.name, pod.namespace]);
 
   return (
     <Dialog open={!!pod} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-[1000px] w-[95vw] h-[80vh] p-0 bg-transparent border-0 overflow-hidden shadow-2xl">
-        <div className="flex flex-col h-full w-full glass-strong rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/5">
-          {/* macOS Style Header */}
-          <div className="h-12 border-b border-white/[0.08] bg-black/40 flex items-center px-4 shrink-0 backdrop-blur-md">
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded-full bg-red-500/80 cursor-pointer hover:bg-red-500 transition-colors" onClick={onClose} />
-              <div className="w-3 h-3 rounded-full bg-yellow-500/80 cursor-pointer hover:bg-yellow-500 transition-colors" />
-              <div className="w-3 h-3 rounded-full bg-green-500/80 cursor-pointer hover:bg-green-500 transition-colors" />
-            </div>
-            <div className="flex-1 text-center font-mono text-xs text-muted-foreground font-medium flex items-center justify-center gap-2">
-              root@{pod.name}
-              {isConnected ? (
-                <div className="h-1.5 w-1.5 rounded-full bg-yellow-500 animate-pulse ml-2" title="Connected" />
-              ) : (
-                <div className="h-1.5 w-1.5 rounded-full bg-red-500 ml-2" title="Disconnected" />
-              )}
-            </div>
-            <div className="w-16" /> {/* Spacer for balance */}
-          </div>
-          
-          {/* Terminal Body */}
-          <div className="flex-1 p-2 bg-[#09090b]/90 relative">
-            {!isConnected && (
-              <Skeleton className="absolute inset-4 rounded-none opacity-20" />
-            )}
-            <div ref={terminalRef} className="w-full h-full" />
-          </div>
+      <DialogContent className="flex h-[75dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+        <DialogHeader className="shrink-0 gap-2 border-b px-4 py-3 pr-12">
+          <DialogTitle>Pod terminal</DialogTitle>
+          <DialogDescription className="break-all font-mono text-xs">
+            {pod.namespace}/{pod.name}
+          </DialogDescription>
+          <p role="status" className="text-xs text-muted-foreground">
+            {isConnected ? "Connected" : "Disconnected"}
+          </p>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 bg-[#09090b] p-3">
+          <div ref={terminalRef} className="h-full w-full" />
         </div>
       </DialogContent>
     </Dialog>

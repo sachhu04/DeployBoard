@@ -1,73 +1,64 @@
 # DeployBoard
 
-DeployBoard is a modern, cloud-native Kubernetes management dashboard built for developers who want to manage, monitor, and deploy their workloads without living in the terminal.
+DeployBoard is a browser interface for exploring and operating a Kubernetes cluster. It brings deployments, pod logs, events, and common workload actions into one view and shows the corresponding `kubectl` commands. It is designed for local development and learning.
 
-It features a stunning "Electric Yellow" dark mode aesthetic, an embedded real-time CI/CD engine, and a suite of interactive tools to inspect and modify Kubernetes resources on the fly.
+## Choose a mode
 
-## Architecture & Deployment Modes
+| Mode | What the backend does |
+| --- | --- |
+| `mock` | Serves simulated resources and build logs from memory. The public Render configuration uses this mode. State is shared within one server process and resets when it restarts. |
+| `live` | Loads Kubernetes configuration and fails to start when that configuration is unavailable. Kubernetes actions run with the backend's credentials. |
+| `auto` (default) | Tries in-cluster configuration, then the local kubeconfig, then simulated data if both configurations are unavailable. |
 
-DeployBoard is designed with two distinct operational modes:
+Use `mock` for a public demo. Run `live` on loopback for trusted local use. GitHub sign-in protects the Next.js dashboard pages. The FastAPI REST and WebSocket endpoints currently rely on who can reach the backend, so they require backend authorization and scoped Kubernetes credentials before use in a shared live deployment.
 
-### 1. Local Mode (Real Kubernetes Cluster)
-When running locally via the provided Makefile, DeployBoard connects directly to a real local Kubernetes cluster (Kind). In this mode, the dashboard has full access to the Kubernetes API and the local Docker daemon. All operations—including scaling pods, streaming live terminal logs, editing YAML, and running the full CI/CD pipeline—are executed natively against the real cluster.
+## Run locally
 
-### 2. Web Demo Mode (The Simulation Engine)
-Due to the constraints of free-tier serverless hosting providers (like Vercel and Render), which do not grant root access to underlying Docker daemons or Kubernetes clusters, the public-facing version of DeployBoard utilizes a sophisticated **Mock State Engine**. 
-- The backend stores an in-memory representation of Kubernetes Deployments, Pods, Services, and Logs.
-- When users perform actions on the live site (e.g., scaling a deployment or rolling back a revision), the backend simulates true Kubernetes state transitions (such as deleting old pods, generating new replica hashes, and assigning random IPs) to provide a 100% realistic experience without the need for expensive cloud infrastructure.
+Install Python 3.12 and Node.js 24. For the dashboard, register a GitHub OAuth app with the callback URL `http://localhost:3000/api/auth/callback/github`. Copy `frontend/.env.example` to `frontend/.env.local` and fill in the OAuth credentials and a randomly generated NextAuth secret.
 
-## Core Features
+Start the API in one terminal.
 
-- **One-Click Management:** Scale, restart, rollback, or delete deployments and pods instantly. No more typing long `kubectl` commands.
-- **Real-Time Observability:** Stream live pod logs with auto-scroll and view live CPU/Memory utilization graphs powered by real cluster metrics (or simulated metrics in Web Demo Mode).
-- **Interactive Web Terminal:** Pop open a native Web Socket terminal to `exec` directly into any pod's shell from your browser.
-- **Live CI/CD Pipelines:** Trigger live deployments directly from a GitHub repository link. Watch the built-in engine clone, build, and deploy your code in real-time.
-- **Live YAML Editing:** View, edit, and apply Kubernetes YAML configurations live using an embedded VS Code-style Monaco editor.
-- **Learn kubectl:** Every action shows the exact underlying `kubectl` command and explains what it does, helping you build real Kubernetes skills.
+```bash
+cd backend
+python3.12 -m venv venv
+venv/bin/python -m pip install -r requirements-dev.txt
+DEPLOYBOARD_MODE=mock venv/bin/python -m uvicorn app.main:app --reload --port 8000
+```
 
-## Tech Stack
+Start the frontend in another terminal.
 
-- **Frontend:** Next.js, React, TailwindCSS, Framer Motion, Base UI, Recharts, Monaco Editor
-- **Backend:** FastAPI (Python), Kubernetes Client, WebSockets, Subprocess Automation
-- **Infrastructure:** Kubernetes (Kind), Docker
+```bash
+cd frontend
+npm ci
+npm run dev
+```
 
-## Getting Started (Local Real-Cluster Mode)
+Open `http://localhost:3000` and use **Sign in with GitHub** to open the dashboard. The backend exposes its active mode at `http://localhost:8000/api/health`.
 
-DeployBoard comes with a built-in `Makefile` to instantly spin up a local Kubernetes cluster and launch the application.
+### Connect a local Kind cluster
 
-### Prerequisites
-- Docker (must be running)
-- `kind` (Kubernetes IN Docker)
-- `kubectl`
-- Node.js & npm
-- Python 3.12+
+Start Docker and install Kind and `kubectl`. From the repository root, create and seed the cluster.
 
-### 1. Create the Local Cluster
-Spin up the local `kind` cluster and install the necessary metrics server:
 ```bash
 make cluster
+kubectl --context kind-deployboard apply -f k8s/demo.yaml
 ```
 
-### 2. Deploy the Demo Workloads
-Seed the cluster with some sample applications to populate the dashboard:
+Confirm that `kubectl config current-context` shows `kind-deployboard`. Restart the API with `DEPLOYBOARD_MODE=live` and select the `demo-app` namespace in the dashboard. The header displays the mode reported by the API. CPU and memory charts require a separate installation of Metrics Server. The GitHub build flow requires Docker, Git, Kind, `kubectl`, and a trusted repository containing a Dockerfile.
+
+The YAML editor uses local `kubectl`. It accepts one manifest for the selected resource and namespace. Kubernetes enforces Pod field immutability. To change settings managed by a controller, edit the owning workload.
+
+In a disposable cluster, verify the dashboard against Kubernetes by following logs from a `frontend` pod, changing the deployment's replica count, and checking that the new count becomes ready. For a recovery test, make a deliberate startup error in a sample deployment, confirm the failing pod and rollout state, then roll back. Check that the prior pod template is restored and Kubernetes reports the deployment available.
+
+## Architecture
+
+Next.js renders the dashboard and uses TanStack Query to fetch data from FastAPI. FastAPI uses REST for Kubernetes resources and actions, plus WebSockets for pod logs and the interactive terminal. GitHub builds use a worker thread with status polling and in-process state. In live mode the API uses the Kubernetes Python client, and the build worker invokes local tools. In mock mode those paths use simulated resources and build output.
+
+## Validate changes
+
 ```bash
-make demo-deploy
+(cd backend && venv/bin/python -m pytest tests)
+(cd frontend && npm run lint && npm test && npm run build)
 ```
 
-### 3. Start DeployBoard
-Launch the FastAPI backend and Next.js frontend concurrently:
-```bash
-make dev
-```
-Navigate to http://localhost:3000 to view the dashboard connected to your real cluster.
-
-## Demo Flow
-
-1. Open the **Deployments** tab to see live CPU/Memory usage.
-2. Click the `...` on a deployment and hit **View YAML** to open the live editor.
-3. Open the **Pods** tab and click the yellow Terminal icon to `exec` into a running container.
-4. Click **Deploy from GitHub**, paste a public Next.js/React repository URL, and watch the pipeline build and inject the image straight into your cluster!
-
-## License
-
-MIT License
+The production frontend build includes a TypeScript check. These suites exercise API behavior and frontend components with fixtures and mocks. Live cluster and GitHub OAuth checks require their respective services.

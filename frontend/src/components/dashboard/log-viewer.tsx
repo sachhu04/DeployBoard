@@ -1,10 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, useMemo } from "react";
-import { Pause, Play, Trash2, Search, Wifi, WifiOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-
 import {
   Select,
   SelectContent,
@@ -19,189 +17,114 @@ import { useNamespaceContext } from "./namespace-context";
 
 export function LogViewer() {
   const { namespace } = useNamespaceContext();
-  const { data: pods } = usePods(namespace);
+  const { data: pods, isError, isLoading } = usePods(namespace);
   const [selectedPod, setSelectedPod] = useState("");
+  const activePod = pods?.find((pod) => pod.name === selectedPod)?.name ?? pods?.[0]?.name ?? "";
   const [searchQuery, setSearchQuery] = useState("");
   const [autoScroll, setAutoScroll] = useState(true);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const outputRef = useRef<HTMLDivElement>(null);
 
   const { logs, isConnected, isPaused, pause, resume, clear } = useLogStream({
     namespace,
-    podName: selectedPod,
-    enabled: !!selectedPod,
+    podName: activePod,
   });
 
-  // Auto-select first pod or reset if not in list
-  useEffect(() => {
-    if (pods && pods.length > 0) {
-      if (!selectedPod || !pods.find((p) => p.name === selectedPod)) {
-        setSelectedPod(pods[0].name);
-      }
-    } else if (pods && pods.length === 0) {
-      setSelectedPod("");
-    }
-  }, [pods, selectedPod]);
+  const filter = searchQuery.trim().toLowerCase();
+  const filteredLogs = filter ? logs.filter((line) => line.toLowerCase().includes(filter)) : logs;
+  const visibleLineCount = filteredLogs.length;
 
-  // Auto-scroll
   useEffect(() => {
-    if (autoScroll && scrollRef.current) {
-      scrollRef.current.scrollIntoView({ behavior: "instant", block: "end" });
+    if (autoScroll && outputRef.current) {
+      outputRef.current.scrollTop = outputRef.current.scrollHeight;
     }
-  }, [logs, autoScroll]);
+  }, [logs, filter, autoScroll]);
 
-  const filteredLogs = useMemo(() => {
-    if (!searchQuery) return logs;
-    const q = searchQuery.toLowerCase();
-    return logs.filter((line) => line.toLowerCase().includes(q));
-  }, [logs, searchQuery]);
+  let emptyMessage = "Waiting for log output…";
+  if (isLoading) emptyMessage = "Loading pods…";
+  else if (isError && !activePod) emptyMessage = "Couldn’t load pods.";
+  else if (!activePod) emptyMessage = "No pods in this namespace.";
+  else if (filter && logs.length) emptyMessage = "No log lines match this filter.";
+  else if (isPaused) emptyMessage = "Log stream paused.";
+  else if (!isConnected) emptyMessage = "Waiting for the log connection…";
 
   return (
-    <div className="space-y-4">
-      {/* Controls */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-        <Select value={selectedPod} onValueChange={(v) => v && setSelectedPod(v)}>
-          <SelectTrigger className="w-[280px] h-9 text-sm bg-white/[0.04] border-white/[0.08]">
-            <SelectValue placeholder="Select a pod" />
-          </SelectTrigger>
-          <SelectContent>
-            {pods?.map((pod) => (
-              <SelectItem key={pod.name} value={pod.name}>
-                <span className="font-mono text-xs">{pod.name}</span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <div className="relative flex-1 max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+    <div className="min-w-0 space-y-4">
+      <section aria-label="Pod log viewer" className="overflow-hidden rounded-lg border bg-card">
+        <div className="flex flex-wrap items-center gap-2 border-b p-3">
+          <Select value={activePod} onValueChange={(value) => value && setSelectedPod(value)} disabled={!pods?.length}>
+            <SelectTrigger aria-label="Pod" className="h-9 w-full min-w-0 sm:w-auto sm:max-w-72">
+              <SelectValue placeholder="Select a pod" />
+            </SelectTrigger>
+            <SelectContent>
+              {pods?.map((pod) => (
+                <SelectItem key={pod.name} value={pod.name}>
+                  {pod.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Input
-            placeholder="Filter logs..."
+            aria-label="Filter log lines"
+            placeholder="Filter log lines"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 h-9 text-sm bg-white/[0.04] border-white/[0.08]"
+            onChange={(event) => setSearchQuery(event.target.value)}
+            className="h-9 w-full sm:max-w-56"
           />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={isPaused ? resume : pause}
-            className="h-9 border-white/[0.08] gap-1.5"
-          >
-            {isPaused ? (
-              <>
-                <Play className="h-3.5 w-3.5" /> Resume
-              </>
-            ) : (
-              <>
-                <Pause className="h-3.5 w-3.5" /> Pause
-              </>
-            )}
+          <Button variant="outline" size="sm" onClick={isPaused ? resume : pause} disabled={!activePod}>
+            {isPaused ? "Resume" : "Pause"}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={clear}
-            className="h-9 border-white/[0.08] gap-1.5"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Clear
+          <Button variant="ghost" size="sm" onClick={clear} disabled={!logs.length}>
+            Clear
           </Button>
-          <div
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs ${
-              isConnected
-                ? "text-yellow bg-yellow/10"
-                : "text-muted-foreground bg-white/[0.04]"
-            }`}
-          >
-            {isConnected ? (
-              <Wifi className="h-3 w-3" />
-            ) : (
-              <WifiOff className="h-3 w-3" />
-            )}
-            {isConnected ? "Connected" : "Disconnected"}
-          </div>
-        </div>
-      </div>
-
-      {/* kubectl hint */}
-      {selectedPod && (
-        <KubectlHint
-          command={`kubectl logs -f ${selectedPod} -n ${namespace}`}
-          explanation="Streams the stdout/stderr output from the selected pod container in real-time. The -f flag follows new log entries as they appear."
-        />
-      )}
-
-      {/* Log output window */}
-      <div className="flex flex-col h-[calc(100vh-360px)] w-full glass-strong rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/5">
-        {/* macOS Style Header */}
-        <div className="h-10 border-b border-white/[0.08] bg-black/40 flex items-center px-4 shrink-0 backdrop-blur-md">
-          <div className="flex items-center gap-2">
-            <div className="w-3 h-3 rounded-full bg-red-500/80 cursor-pointer hover:bg-red-500 transition-colors" />
-            <div className="w-3 h-3 rounded-full bg-yellow-500/80 cursor-pointer hover:bg-yellow-500 transition-colors" />
-            <div className="w-3 h-3 rounded-full bg-green-500/80 cursor-pointer hover:bg-green-500 transition-colors" />
-          </div>
-          <div className="flex-1 text-center font-mono text-[10px] text-muted-foreground font-medium uppercase tracking-wider flex items-center justify-center gap-2">
-            kubectl logs -f {selectedPod || "none"}
-          </div>
-          <div className="w-16" /> {/* Spacer for balance */}
+          {activePod && (
+            <span role="status" className="ml-auto text-xs text-muted-foreground">
+              {isPaused ? "Paused" : isConnected ? "Connected" : "Disconnected"}
+            </span>
+          )}
         </div>
 
-        <div className="flex-1 overflow-y-auto bg-[#09090b]/90">
-          <div className="p-4 font-mono text-xs leading-relaxed text-[#00ff00]">
-          {filteredLogs.length === 0 ? (
-            <div className="flex items-center justify-center py-20 text-muted-foreground text-sm">
-              {selectedPod
-                ? "Waiting for log output..."
-                : "Select a pod to start streaming logs"}
-            </div>
+        <div
+          ref={outputRef}
+          tabIndex={0}
+          aria-label="Log output"
+          className="h-[52dvh] min-h-64 overflow-auto px-3 py-2 focus-visible:outline focus-visible:outline-ring sm:px-4"
+        >
+          {visibleLineCount === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">{emptyMessage}</p>
           ) : (
-            filteredLogs.map((line, i) => (
-              <div
-                key={i}
-                className="py-0.5 hover:bg-white/[0.02] px-2 -mx-2 rounded transition-colors"
-              >
-                <span className="text-muted-foreground/40 mr-3 select-none">
-                  {String(i + 1).padStart(4, " ")}
+            filteredLogs.map((line, index) => (
+              <div key={index} className="flex gap-3 py-0.5 font-mono text-xs leading-relaxed">
+                <span aria-hidden="true" className="min-w-8 shrink-0 select-none text-right text-muted-foreground">
+                  {index + 1}
                 </span>
-                <span
-                  className={
-                    line.includes("ERROR")
-                      ? "text-red-400"
-                      : line.includes("WARN")
-                        ? "text-yellow-400"
-                        : line.includes("DEBUG")
-                          ? "text-muted-foreground"
-                          : "text-foreground/80"
-                  }
-                >
-                  {line}
-                </span>
+                <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{line}</span>
               </div>
             ))
           )}
-          <div ref={scrollRef} />
         </div>
-        </div>
-      </div>
 
-      {/* Auto-scroll toggle */}
-      <div className="flex items-center justify-between">
-        <span className="text-xs text-muted-foreground">
-          {filteredLogs.length} lines
-          {searchQuery && ` (filtered from ${logs.length})`}
-        </span>
-        <button
-          onClick={() => setAutoScroll(!autoScroll)}
-          className={`text-xs px-3 py-1.5 rounded-md transition-colors ${
-            autoScroll
-              ? "bg-yellow/10 text-yellow"
-              : "bg-white/[0.04] text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Auto-scroll {autoScroll ? "ON" : "OFF"}
-        </button>
-      </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 sm:px-4">
+          <span className="text-xs text-muted-foreground">
+            {filter ? `${visibleLineCount} of ${logs.length} lines` : `${logs.length} lines`}
+          </span>
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              className="accent-yellow"
+              checked={autoScroll}
+              onChange={(event) => setAutoScroll(event.target.checked)}
+            />
+            Auto-scroll
+          </label>
+        </div>
+      </section>
+
+      {activePod && (
+        <KubectlHint
+          command={`kubectl logs -f ${activePod} -n ${namespace}`}
+          explanation="Follow new output from the selected pod."
+        />
+      )}
     </div>
   );
 }
