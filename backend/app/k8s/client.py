@@ -9,6 +9,7 @@ development without a running cluster.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Optional
 
 from kubernetes import client, config
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class KubeClient:
-    """Thread-safe singleton wrapping the K8s Python client."""
+    """Process-wide Kubernetes client initialized during API startup."""
 
     _instance: Optional["KubeClient"] = None
     _core_v1: Optional[CoreV1Api] = None
@@ -27,11 +28,20 @@ class KubeClient:
 
     def __new__(cls) -> "KubeClient":
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._initialize()
+            instance = super().__new__(cls)
+            instance._initialize()
+            cls._instance = instance
         return cls._instance
 
     def _initialize(self) -> None:
+        mode = os.environ.get("DEPLOYBOARD_MODE", "auto")
+        if mode == "mock":
+            logger.info("Configured to run in mock mode")
+            self._mock_mode = True
+            return
+        if mode not in {"auto", "live"}:
+            raise ValueError("DEPLOYBOARD_MODE must be auto, mock, or live")
+
         try:
             config.load_incluster_config()
             logger.info("Loaded in-cluster Kubernetes config")
@@ -39,7 +49,9 @@ class KubeClient:
             try:
                 config.load_kube_config()
                 logger.info("Loaded kubeconfig from default location")
-            except config.ConfigException:
+            except config.ConfigException as exc:
+                if mode == "live":
+                    raise RuntimeError("Live mode requires Kubernetes configuration") from exc
                 logger.warning(
                     "No Kubernetes config found — running in MOCK MODE. "
                     "All API responses will return simulated data."
