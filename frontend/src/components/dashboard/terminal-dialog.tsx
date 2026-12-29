@@ -20,12 +20,16 @@ interface TerminalDialogProps {
 }
 
 export function TerminalDialog({ pod, onClose }: TerminalDialogProps) {
+  if (!pod) return null;
+
+  return <PodTerminal key={`${pod.namespace}/${pod.name}`} pod={pod} onClose={onClose} />;
+}
+
+function PodTerminal({ pod, onClose }: { pod: Pod; onClose: () => void }) {
   const terminalRef = useRef<HTMLDivElement>(null);
   const [isConnected, setIsConnected] = useState(false);
   
   useEffect(() => {
-    if (!pod || !terminalRef.current) return;
-
     // Initialize xterm.js
     const term = new Terminal({
       cursorBlink: true,
@@ -50,14 +54,17 @@ export function TerminalDialog({ pod, onClose }: TerminalDialogProps) {
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     
-    // Mount terminal after a short delay to let Dialog CSS animation finish
+    const resizeObserver = new ResizeObserver(() => fitAddon.fit());
+    // The dialog portal can mount its content after this effect runs.
     const timer = setTimeout(() => {
-      if (terminalRef.current) {
+      const target = terminalRef.current;
+      if (target) {
         try {
-          term.open(terminalRef.current);
+          term.open(target);
           fitAddon.fit();
+          resizeObserver.observe(target);
         } catch (e) {
-          console.warn("xterm mount/fit error", e);
+          console.error("xterm mount error:", e);
         }
       }
     }, 100);
@@ -83,32 +90,19 @@ export function TerminalDialog({ pod, onClose }: TerminalDialogProps) {
     term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(data);
-        
-        // Local echo for simple mock mode typing
-        if (data === '\r') {
-           // enter key is handled by backend in mock
-        } else if (data === '\x7f') {
-          // simple backspace for visual feedback
-          term.write('\b \b');
-        } else {
-          term.write(data);
-        }
       }
     });
 
-    // Handle resize
-    const handleResize = () => fitAddon.fit();
-    window.addEventListener("resize", handleResize);
-
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("resize", handleResize);
-      ws.close();
+      resizeObserver.disconnect();
+      ws.onopen = ws.onmessage = ws.onclose = null;
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close();
+      }
       term.dispose();
     };
-  }, [pod]);
-
-  if (!pod) return null;
+  }, [pod.name, pod.namespace]);
 
   return (
     <Dialog open={!!pod} onOpenChange={(open) => !open && onClose()}>
