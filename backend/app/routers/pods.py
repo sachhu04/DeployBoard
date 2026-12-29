@@ -9,9 +9,10 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.k8s.client import get_kube_client
 from app.k8s import mock_data
+from app.k8s.resource_yaml import apply_resource_yaml, parse_resource_yaml, read_resource_yaml
 import random
 from datetime import datetime, timezone
-from app.models.schemas import PodResponse, ActionResponse
+from app.models.schemas import PodResponse, ActionResponse, ApplyYamlRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/pods", tags=["pods"])
@@ -119,3 +120,32 @@ def delete_pod(name: str, namespace: str = Query("default")):
     except Exception as e:
         logger.error("Failed to delete pod %s: %s", name, e)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/{name}/yaml")
+def get_pod_yaml(name: str, namespace: str = Query("default")):
+    if get_kube_client().is_mock:
+        return {"yaml": mock_data.mock_pod_yaml(name, namespace)}
+    return {"yaml": read_resource_yaml("Pod", name, namespace)}
+
+
+@router.put("/{name}/yaml", response_model=ActionResponse)
+def apply_pod_yaml(name: str, body: ApplyYamlRequest, namespace: str = Query("default")):
+    resource = parse_resource_yaml(
+        body.yaml_content, kind="Pod", api_version="v1", name=name, namespace=namespace
+    )
+    if get_kube_client().is_mock:
+        message = f"Validated {name} YAML in demo mode"
+    else:
+        output = apply_resource_yaml(resource, namespace)
+        message = "\n".join(filter(None, (f"Applied YAML configuration for {name}", output)))
+
+    return ActionResponse(
+        success=True,
+        message=message,
+        kubectl_command=f"kubectl apply -n {namespace} -f pod.yaml",
+        explanation=(
+            f"Applies the provided YAML configuration to the pod '{name}'."
+        " Kubernetes rejects changes to immutable pod fields."
+        ),
+    )

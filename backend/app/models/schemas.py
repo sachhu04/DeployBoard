@@ -33,7 +33,7 @@ class ServiceResponse(BaseModel):
     type: str
     cluster_ip: str
     port: int
-    target_port: int
+    target_port: int | str
     age: str
 
 

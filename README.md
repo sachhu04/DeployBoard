@@ -46,6 +46,8 @@ kubectl --context kind-deployboard apply -f k8s/demo.yaml
 
 Confirm that `kubectl config current-context` shows `kind-deployboard`. Restart the API with `DEPLOYBOARD_MODE=live` and select the `demo-app` namespace in the dashboard. The header displays the mode reported by the API. CPU and memory charts require a separate installation of Metrics Server. The GitHub build flow requires Docker, Git, Kind, `kubectl`, and a trusted repository containing a Dockerfile.
 
+The YAML editor uses local `kubectl`. It accepts one manifest for the selected resource and namespace. Kubernetes enforces Pod field immutability. To change settings managed by a controller, edit the owning workload.
+
 In a disposable cluster, verify the dashboard against Kubernetes by following logs from a `frontend` pod, changing the deployment's replica count, and checking that the new count becomes ready. For a recovery test, make a deliberate startup error in a sample deployment, confirm the failing pod and rollout state, then roll back. Check that the prior pod template is restored and Kubernetes reports the deployment available.
 
 ## Architecture

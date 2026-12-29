@@ -96,11 +96,11 @@ export function useApplyDeploymentYaml() {
       yamlContent: string;
       namespace?: string;
     }) => api.applyDeploymentYaml(name, yamlContent, namespace),
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ["deployments"] });
-      queryClient.invalidateQueries({ 
-        queryKey: ["deployment-yaml", variables.name, variables.namespace || "default"] 
-      });
-    },
+    onSuccess: (_, variables) => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["deployments"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["deployment-yaml", variables.name, variables.namespace || "default"],
+      }),
+    ]),
   });
 }

@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Terminal, Trash2 } from "lucide-react";
+import { Terminal, Trash2, FileCode } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TerminalDialog } from "./terminal-dialog";
+import { YamlDialog } from "./yaml-dialog";
 import {
   Table,
   TableBody,
@@ -25,6 +26,7 @@ interface PodTableProps {
 
 export function PodTable({ pods, isLoading }: PodTableProps) {
   const [selectedPod, setSelectedPod] = useState<Pod | null>(null);
+  const [selectedYamlPod, setSelectedYamlPod] = useState<Pod | null>(null);
   const deletePod = useDeletePod();
 
   if (isLoading) {
@@ -111,8 +113,23 @@ export function PodTable({ pods, isLoading }: PodTableProps) {
                   <Button
                     variant="ghost"
                     size="icon"
+                    className="h-8 w-8 text-muted-foreground hover:text-blue-500 hover:bg-blue-500/10"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedYamlPod(pod);
+                    }}
+                    title="View YAML"
+                  >
+                    <FileCode className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
                     className="h-8 w-8 text-muted-foreground hover:text-yellow-500 hover:bg-yellow-500/10"
-                    onClick={() => setSelectedPod(pod)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedPod(pod);
+                    }}
                     title="Exec Shell"
                   >
                     <Terminal className="h-4 w-4" />
@@ -121,7 +138,8 @@ export function PodTable({ pods, isLoading }: PodTableProps) {
                     variant="ghost"
                     size="icon"
                     className="h-8 w-8 text-muted-foreground hover:text-red-500 hover:bg-red-500/10"
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       if (confirm(`Are you sure you want to delete pod ${pod.name}?`)) {
                         deletePod.mutate({ name: pod.name, namespace: pod.namespace });
                       }
@@ -145,6 +163,10 @@ export function PodTable({ pods, isLoading }: PodTableProps) {
       <TerminalDialog
         pod={selectedPod}
         onClose={() => setSelectedPod(null)}
+      />
+      <YamlDialog
+        resource={selectedYamlPod ? { type: "pods", data: selectedYamlPod } : null}
+        onClose={() => setSelectedYamlPod(null)}
       />
     </div>
   );

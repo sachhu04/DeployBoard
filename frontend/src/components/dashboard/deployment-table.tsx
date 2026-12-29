@@ -189,7 +189,7 @@ export function DeploymentTable({
         onClose={() => setDeleteTarget(null)}
       />
       <YamlDialog
-        deployment={yamlTarget}
+        resource={yamlTarget ? { type: "deployments", data: yamlTarget } : null}
         onClose={() => setYamlTarget(null)}
       />
     </>
