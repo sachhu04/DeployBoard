@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { motion } from "framer-motion";
 import {
   MoreHorizontal,
   Scale,
@@ -59,7 +58,7 @@ export function DeploymentTable({
 
   return (
     <>
-      <div className="rounded-xl glass overflow-hidden shadow-2xl border-white/[0.08]">
+      <div className="overflow-hidden rounded-lg border bg-card">
         <Table>
           <TableHeader>
             <TableRow className="border-white/[0.06] hover:bg-transparent">
@@ -87,13 +86,9 @@ export function DeploymentTable({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {deployments?.map((dep, i) => (
-              <motion.tr
+            {deployments?.map((dep) => (
+              <TableRow
                 key={`${dep.namespace}-${dep.name}`}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.03, duration: 0.3 }}
-                className="border-white/[0.04] hover:bg-white/[0.04] transition-all group hover:shadow-lg"
               >
                 <TableCell className="font-mono text-sm">
                   {dep.name}
@@ -131,7 +126,8 @@ export function DeploymentTable({
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8 opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="h-8 w-8"
+                          aria-label={`Actions for ${dep.name}`}
                         />
                       }
                     >
@@ -161,7 +157,7 @@ export function DeploymentTable({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </TableCell>
-              </motion.tr>
+              </TableRow>
             ))}
           </TableBody>
         </Table>
